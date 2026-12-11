@@ -10,9 +10,11 @@ import (
 	"time"
 
 	"filippo.io/age"
+	"golang.org/x/term"
 )
 
 const usage = `QuietSeal - private delivery
+  quietseal                                    edit a message for a paired agent
   quietseal agent init                         create cloud identity; display public invite and fingerprint
   quietseal agent public                       display public invite and fingerprint
   quietseal user pair-start [--agent NAME] [--invite FILE] --fingerprint HEX [--out FILE]
@@ -43,7 +45,62 @@ func emit(path string, data []byte, w io.Writer) error {
 	return publish(path, data, false)
 }
 
+func sealTo(r *age.HybridRecipient, data []byte, path string, out io.Writer) error {
+	wire, err := encrypt(r, messageTag, data)
+	if err != nil {
+		return err
+	}
+	return emit(path, wire, out)
+}
+
+// Keep the chosen alias bound to its verified key throughout the interaction.
+func compose(out io.Writer) error {
+	root, err := homeDir()
+	if err != nil {
+		return err
+	}
+	return locked(root, "user", func(dir string) error {
+		c, err := loadCatalog(dir)
+		if err != nil {
+			return err
+		}
+		var names []string
+		for _, name := range c.names() {
+			if c.Agents[name].Paired {
+				names = append(names, name)
+			}
+		}
+		if len(names) == 0 {
+			return errors.New("no paired agents; use 'quietseal user pair-start' and 'quietseal user pair-finish' first")
+		}
+		data, err := edit()
+		if err != nil {
+			return err
+		}
+		defer clear(data)
+		alias := names[0]
+		if c.Agents[c.Default].Paired {
+			alias = c.Default
+		} else if len(names) > 1 {
+			alias, err = selectFromMenu(names, nil)
+			if err != nil {
+				return err
+			}
+		}
+		r, err := paired(dir, alias)
+		if err != nil {
+			return err
+		}
+		return sealTo(r, data, "-", out)
+	})
+}
+
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	if len(args) == 0 {
+		if f, ok := stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+			return compose(stdout)
+		}
+	}
 	if len(args) == 0 || len(args) == 1 && (args[0] == "--help" || args[0] == "-h" || args[0] == "help") {
 		_, err := fmt.Fprintln(stdout, usage)
 		return err
@@ -244,11 +301,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 			if err != nil {
 				return err
 			}
-			wire, err := encrypt(r, messageTag, data)
-			if err != nil {
-				return err
-			}
-			return emit(out, wire, stdout)
+			return sealTo(r, data, out, stdout)
 		}
 		return errors.New("unknown command")
 	})

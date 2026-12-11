@@ -136,17 +136,28 @@ func (c *catalog) selectTarget(alias string, allowNew bool, stdin io.Reader, std
 	if !ok || !term.IsTerminal(int(f.Fd())) {
 		return "", errors.New("multiple agents: specify --agent or set a default with user select")
 	}
+	return selectFromMenu(names, stderr)
+}
+
+func selectFromMenu(names []string, output io.Writer) (string, error) {
 	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
 		return "", errors.New("no terminal: specify --agent")
 	}
 	defer tty.Close()
-	for i, name := range names {
-		fmt.Fprintf(stderr, "%d) %s\n", i+1, name)
+	if output == nil {
+		output = tty
 	}
-	fmt.Fprint(stderr, "Select agent number: ")
+	for i, name := range names {
+		fmt.Fprintf(output, "%d) %s\n", i+1, name)
+	}
+	fmt.Fprint(output, "Select agent number (q to cancel): ")
 	line, err := bufio.NewReader(tty).ReadString('\n')
-	i, e := strconv.Atoi(strings.TrimSpace(line))
+	answer := strings.TrimSpace(line)
+	if err == io.EOF || answer == "" || answer == "q" {
+		return "", errors.New("selection canceled")
+	}
+	i, e := strconv.Atoi(answer)
 	if err != nil || e != nil || i < 1 || i > len(names) {
 		return "", errors.New("invalid selection")
 	}
