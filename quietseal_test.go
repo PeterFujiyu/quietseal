@@ -30,23 +30,23 @@ func TestPairing(t *testing.T) {
 	user, agent := t.TempDir(), t.TempDir()
 	r := id.Recipient()
 	now := time.Unix(1700000000, 0)
-	if _, err := paired(user); err == nil {
+	if _, err := paired(user, "default"); err == nil {
 		t.Fatal("sealed before pairing")
 	}
-	if _, err := start(user, r.String(), strings.Repeat("0", 64), now); err == nil {
+	if _, err := start(user, "default", r.String(), strings.Repeat("0", 64), now); err == nil {
 		t.Fatal("accepted wrong pin")
 	}
-	wire, err := start(user, r.String(), fingerprint(r), now)
+	wire, err := start(user, "default", r.String(), fingerprint(r), now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.ContainsAny(strings.TrimSpace(string(wire)), " \t\n\r") {
 		t.Fatal("multiline request")
 	}
-	if _, err := paired(user); err == nil {
+	if _, err := paired(user, "default"); err == nil {
 		t.Fatal("sealed pending pairing")
 	}
-	if _, err := start(user, r.String(), fingerprint(r), now); err == nil {
+	if _, err := start(user, "default", r.String(), fingerprint(r), now); err == nil {
 		t.Fatal("replaced live challenge")
 	}
 	if _, err := respond(t.TempDir(), syntheticID(t), wire, now); err == nil {
@@ -65,22 +65,22 @@ func TestPairing(t *testing.T) {
 	if _, err := respond(agent, id, wire, now); err == nil {
 		t.Fatal("agent replay")
 	}
-	if err := finish(user, proof+"0", now); err == nil {
+	if err := finish(user, "default", proof+"0", now); err == nil {
 		t.Fatal("wrong proof")
 	}
-	if err := finish(user, proof, now.Add(lifetime)); err == nil {
+	if err := finish(user, "default", proof, now.Add(lifetime)); err == nil {
 		t.Fatal("client accepted expired proof")
 	}
-	if err := finish(user, proof, now); err != nil {
+	if err := finish(user, "default", proof, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := finish(user, proof, now); err == nil {
+	if err := finish(user, "default", proof, now); err == nil {
 		t.Fatal("client replay")
 	}
-	if _, err := start(user, r.String(), fingerprint(r), now.Add(lifetime)); err == nil {
+	if _, err := start(user, "default", r.String(), fingerprint(r), now.Add(lifetime)); err == nil {
 		t.Fatal("replaced paired recipient")
 	}
-	pinned, err := paired(user)
+	pinned, err := paired(user, "default")
 	if err != nil || pinned.String() != r.String() {
 		t.Fatal("lost pin")
 	}
@@ -91,7 +91,7 @@ func TestExpiredPendingReplacement(t *testing.T) {
 	user := t.TempDir()
 	r := id.Recipient()
 	now := time.Now()
-	a, err := start(user, r.String(), fingerprint(r), now)
+	a, err := start(user, "default", r.String(), fingerprint(r), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,10 +99,10 @@ func TestExpiredPendingReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := start(user, r.String(), fingerprint(r), now.Add(lifetime)); err != nil {
+	if _, err := start(user, "default", r.String(), fingerprint(r), now.Add(lifetime)); err != nil {
 		t.Fatal(err)
 	}
-	if err := finish(user, p, now.Add(lifetime)); err == nil {
+	if err := finish(user, "default", p, now.Add(lifetime)); err == nil {
 		t.Fatal("old proof accepted for new nonce")
 	}
 }
@@ -147,7 +147,7 @@ func TestConcurrentReplay(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "state")
 	r := id.Recipient()
 	now := time.Now()
-	wire, err := start(t.TempDir(), r.String(), fingerprint(r), now)
+	wire, err := start(t.TempDir(), "default", r.String(), fingerprint(r), now)
 	if err != nil {
 		t.Fatal(err)
 	}

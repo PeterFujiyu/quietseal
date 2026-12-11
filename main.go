@@ -15,11 +15,15 @@ import (
 const usage = `QuietSeal - private delivery
   quietseal agent init                         create cloud identity; display public invite and fingerprint
   quietseal agent public                       display public invite and fingerprint
-  quietseal user pair-start --invite FILE --fingerprint HEX [--out FILE]
+  quietseal user pair-start [--agent NAME] [--invite FILE] --fingerprint HEX [--out FILE]
   quietseal agent respond [--in FILE] [--out FILE]
-  quietseal user pair-finish [--in FILE]
+  quietseal user pair-finish [--agent NAME] [--in FILE]
   quietseal token show [--in FILE]                group a token for manual copying
-  quietseal user seal [--stdin | --file FILE] [--out FILE]
+  quietseal user seal [--agent NAME] [--stdin | --file FILE] [--out FILE]
+  quietseal user list
+  quietseal user select (--agent NAME | --clear)
+  quietseal user import [--in FILE]
+  quietseal user export [--out FILE]
   quietseal agent open [--in FILE] --out NEW_FILE
 Ciphertext and pairing messages use stdin/stdout by default. open writes only to a new file.
 seal opens an editor by default. Set QUIETSEAL_HOME to an absolute state directory if needed.`
@@ -51,9 +55,20 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet(action, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var in, out, key, pin, file string
-	var pipe bool
+	var pipe, clearDefault bool
+	var alias string
 	switch action {
-	case "agent init", "agent public":
+	case "user pair-start", "user pair-finish", "user seal", "user select":
+		fs.StringVar(&alias, "agent", "", "agent alias")
+	}
+	switch action {
+	case "user list", "agent init", "agent public":
+	case "user import":
+		fs.StringVar(&in, "in", "-", "public configuration input")
+	case "user export":
+		fs.StringVar(&out, "out", "-", "public configuration output")
+	case "user select":
+		fs.BoolVar(&clearDefault, "clear", false, "clear default")
 	case "user pair-start":
 		fs.StringVar(&key, "invite", "", "invite file or - for stdin")
 		fs.StringVar(&pin, "fingerprint", "", "full fingerprint verified over a trusted channel")
@@ -95,6 +110,20 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		return err
 	}
 	return locked(root, role, func(dir string) error {
+		var c *catalog
+		if role == "user" {
+			c, err = loadCatalog(dir)
+			if err != nil {
+				return err
+			}
+			switch action {
+			case "user seal", "user pair-start", "user pair-finish":
+				alias, err = c.selectTarget(alias, action == "user pair-start" && key != "", stdin, stderr)
+				if err != nil {
+					return err
+				}
+			}
+		}
 		switch action {
 		case "agent init", "agent public":
 			var id *age.HybridIdentity
@@ -118,19 +147,51 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 			}
 			_, err = fmt.Fprintln(stdout, pack(inviteKind, []byte(id.Recipient().String())))
 			return err
+		case "user list":
+			return c.list(stdout)
+		case "user export":
+			b, e := c.export()
+			if e != nil {
+				return e
+			}
+			return emit(out, b, stdout)
+		case "user import":
+			b, e := input(in, stdin, maxConfig)
+			if e != nil {
+				return e
+			}
+			return c.importFile(dir, b)
+		case "user select":
+			if clearDefault == (alias != "") {
+				return errors.New("choose --agent NAME or --clear")
+			}
+			if !clearDefault {
+				if _, ok := c.Agents[alias]; !ok {
+					return errors.New("unknown agent alias")
+				}
+			}
+			c.Default = alias
+			return c.save(dir)
 		case "user pair-start":
-			if key == "" || len(pin) != 64 {
-				return errors.New("supply an invite file and a trusted 64-digit hexadecimal fingerprint")
+			if len(pin) != 64 {
+				return errors.New("supply a trusted 64-digit hexadecimal fingerprint")
 			}
-			data, err := input(key, stdin, 16384)
-			if err != nil {
-				return err
+			recipient := c.Agents[alias].Recipient
+			if key != "" {
+				data, e := input(key, stdin, maxToken)
+				if e != nil {
+					return e
+				}
+				_, pub, e := unpack(data, inviteKind)
+				if e != nil {
+					return e
+				}
+				recipient = string(pub)
 			}
-			_, pub, err := unpack(data, inviteKind)
-			if err != nil {
-				return err
+			if recipient == "" {
+				return errors.New("new agent requires --invite FILE")
 			}
-			wire, err := start(dir, string(pub), pin, time.Now())
+			wire, err := start(dir, alias, recipient, pin, time.Now())
 			if err != nil {
 				return err
 			}
@@ -140,7 +201,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 			if err != nil {
 				return err
 			}
-			if err := finish(dir, string(data), time.Now()); err != nil {
+			if err := finish(dir, alias, string(data), time.Now()); err != nil {
 				return err
 			}
 			_, err = fmt.Fprintln(stderr, "Paired. Agent public key pinned.")
@@ -167,7 +228,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 			}
 			return publish(out, plain, false)
 		case "user seal":
-			r, err := paired(dir)
+			r, err := paired(dir, alias)
 			if err != nil {
 				return err
 			}

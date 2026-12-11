@@ -16,15 +16,43 @@ gh release download -R PeterFujiyu/quietseal -p install-quietseal.sh && bash ins
 quietseal-manager update
 quietseal-manager uninstall
 quietseal-manager uninstall --purge
+quietseal-manager uninstall --nopurge
 ```
 
-普通卸载移除所装文件、软链接与安装器写入的 PATH 段，保留本地用户配对；加 `--purge` 一并删除本机用户配对与待验证挑战，下次需要重新配对。agent 私钥、用户另存的密文或解密结果不会被删除。若用 `QUIETSEAL_HOME` 自定义过状态位置，运行彻底卸载时用同一个变量。`--no-path` 可只安装文件，不修改 shell 启动文件，也不建快捷方式。
+终端中直接卸载会询问是否清除所有本机用户配对和收件人配置，默认保留。无交互终端时同样保留。指定 `--purge` 清除、`--nopurge` 保留，两者均跳过询问。卸载会移除托管程序、软链接与安装器写入的 PATH 段；清理范围限定为用户状态文件，agent 私钥与另存的密文、明文继续保留。若用 `QUIETSEAL_HOME` 自定义过状态位置，运行彻底卸载时用同一个变量。`--no-path` 可只安装文件，不修改 shell 启动文件，也不建快捷方式。
 
 安装后首次配对时，请将以下配对示例里的 `./quietseal` 换成 `quietseal`，将 `--invite agent.invite` 换成 `--invite "$HOME/.local/bin/quietseal/agent.invite"`。
 
+从 v0.1.x 升级时，请在新目录重新下载一次新版安装器并运行。旧管理器只认识旧版压缩包；新版安装器会识别已有安装标记、保留配对、更新原路径上的程序和管理器。之后使用 `quietseal-manager update` 即可。
+
+## 选择或迁移多个接收 agent
+
+以下示例用 `work` 作为第二个 agent 的本地别名。用它自己的公开邀请和经过核对的完整指纹开始配对：
+
+```sh
+quietseal user pair-start --agent work --invite work.invite --fingerprint FULL_VERIFIED_64_HEX
+# 把请求交给 work 的 agent，再把该 agent 的回执保存为 work.receipt
+quietseal user pair-finish --agent work --in work.receipt
+quietseal user list
+quietseal user seal --agent work --file message.bin --out work.age
+quietseal user select --agent work
+quietseal user select --clear
+```
+
+明确传入的 `--agent` 优先。设置默认项后可以省略别名。仅有一个目标时自动选择它；有多个目标且无默认时，交互终端显示菜单，管道要求指定别名。初次单目标配对默认使用别名 `default`。旧版的已验证或待确认状态会保留在该别名下，现有云端 agent 身份和公开邀请继续有效。配置写入升级后的格式后，请使用新版客户端操作。
+
+```sh
+quietseal user export --out agents.json
+quietseal user import --in agents.json
+quietseal user list
+quietseal user pair-start --agent work --fingerprint FULL_VERIFIED_64_HEX
+```
+
+本地所有别名、配对与默认项集中在一个受限的 `user/pair.json`。用于跨设备交换的 `agents.json` 为版本 1 的公开配置，含 `version`、可选 `default`、`agents` 数组，每项只有 `alias`、`invite`、`fingerprint`。导入同名同公钥保留已有验证，新增项要在新机器上逐一核对指纹并配对。新配置可采用导入文件的默认值，已有配置保留当前默认值。同一文件内重复别名、同名换钥、指纹错误或格式错误都会使整次导入失败。别名最多 48 个 ASCII 字符，以字母或数字开头，可含点、横线和下划线，最多 128 个 agent。
+
 ## 选择可执行文件（手动安装）
 
-下载适合平台的文件。Apple 芯片选 `quietseal-darwin-arm64`，Intel Mac 选 `quietseal-darwin-amd64`，x86-64 Linux 云电脑选 `quietseal-linux-amd64`。完整构建包可在 `dist` 中运行 `shasum -a 256 -c SHA256SUMS`。对照可信发布渠道给出的 SHA-256 后，把对应文件命名为 `quietseal` 并赋予执行权限。以下示例用 `./quietseal` 调用。整个构建和测试在云端完成。
+下载适合平台的文件。Apple 芯片选 `quietseal-darwin-arm64`，Intel Mac 选 `quietseal-darwin-amd64`，x86-64 Linux 云电脑选 `quietseal-linux-amd64`。各平台二进制、安装器、校验清单、第三方许可证和公开邀请都是独立 Release 资产。下载全部资产后，可在同一目录运行 `shasum -a 256 -c SHA256SUMS`。对照可信发布渠道给出的 SHA-256 后，把对应文件命名为 `quietseal` 并赋予执行权限。以下示例用 `./quietseal` 调用。整个构建和测试在云端完成。
 
 ## 首次配对，只需一轮聊天
 
@@ -100,8 +128,11 @@ sh build.sh
 (cd dist && shasum -a 256 -c SHA256SUMS)
 sh smoke.sh ./dist/quietseal-linux-amd64
 python3 editor_smoke.py ./dist/quietseal-linux-amd64
+sh integration.sh
 ```
 
-测试与 smoke 使用临时合成身份。最后两条在 Linux amd64 云电脑实际运行；PTY 验收需要 Python 3、控制终端支持和已安装的兼容编辑器。此次测试使用了 vi（Vim tiny 9.1），覆盖保存、取消、保存后向 CLI 发送 SIGTERM。在隔离的临时目录、HOME 和 XDG 目录检查编辑器痕迹与合成明文标记。macOS arm64、amd64 在云端交叉编译，并检查 Mach-O 架构，未在 Mac 上执行。构建输出及 SHA-256 位于 `dist/`。
+测试与 smoke 使用临时合成身份。集成测试从 Git 历史中的固定 v0.1.0 提交编译旧客户端与 agent，需完整仓库历史。回归脚本在 Linux amd64 云电脑实际运行；PTY 验收需要 Python 3、控制终端支持和已安装的兼容编辑器。此次测试使用了 vi（Vim tiny 9.1），覆盖保存、取消、保存后向 CLI 发送 SIGTERM。在隔离的临时目录、HOME 和 XDG 目录检查编辑器痕迹与合成明文标记。macOS arm64、amd64 在云端交叉编译，并检查 Mach-O 架构，未在 Mac 上执行。构建输出及 SHA-256 位于 `dist/`。
+
+GitHub Actions 在常规 push 与 PR 运行测试并交叉编译三个目标；版本标签（如 `v0.2.0`）通过测试后发布独立资产。
 
 [age Go API](https://pkg.go.dev/filippo.io/age@v1.4.0) · [age 格式规范](https://age-encryption.org/v1)

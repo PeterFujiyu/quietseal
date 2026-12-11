@@ -83,18 +83,6 @@ type challenge struct {
 	Expires     int64
 }
 
-func state(dir string) (clientState, error) {
-	var s clientState
-	b, err := privateRead(filepath.Join(dir, "pair.json"), 16384)
-	if err != nil {
-		return s, err
-	}
-	if json.Unmarshal(b, &s) != nil {
-		return s, errors.New("invalid pairing state")
-	}
-	return s, nil
-}
-
 func writeJSON(path string, v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {
@@ -115,7 +103,7 @@ func identity(dir string) (*age.HybridIdentity, error) {
 	return id, nil
 }
 
-func start(dir, recipient, pin string, now time.Time) ([]byte, error) {
+func start(dir, alias, recipient, pin string, now time.Time) ([]byte, error) {
 	r, err := age.ParseHybridRecipient(strings.TrimSpace(recipient))
 	if err != nil {
 		return nil, errors.New("invalid hybrid age recipient")
@@ -123,9 +111,13 @@ func start(dir, recipient, pin string, now time.Time) ([]byte, error) {
 	if fingerprint(r) != strings.ToLower(pin) {
 		return nil, errors.New("fingerprint mismatch")
 	}
-	s, err := state(dir)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	cata, err := loadCatalog(dir)
+	if err != nil {
 		return nil, err
+	}
+	s := cata.Agents[alias]
+	if s.Recipient != "" && s.Recipient != r.String() {
+		return nil, errors.New("alias already pins a different key")
 	}
 	if s.Paired {
 		return nil, errors.New("already paired; refusing to replace pinned recipient")
@@ -148,7 +140,8 @@ func start(dir, recipient, pin string, now time.Time) ([]byte, error) {
 		return nil, err
 	}
 	s = clientState{Recipient: r.String(), Expected: digest(c.Nonce), Expires: c.Expires}
-	if err := writeJSON(filepath.Join(dir, "pair.json"), s); err != nil {
+	cata.Agents[alias] = s
+	if err := cata.save(dir); err != nil {
 		return nil, err
 	}
 	return []byte(pack(requestKind, wire.Bytes()) + "\n"), nil
@@ -204,9 +197,13 @@ func respond(dir string, id *age.HybridIdentity, wire []byte, now time.Time) (st
 	return pack(receiptKind, nonce), nil
 }
 
-func finish(dir, proof string, now time.Time) error {
-	s, err := state(dir)
-	if err != nil || s.Paired || s.Expected == "" {
+func finish(dir, alias, proof string, now time.Time) error {
+	cata, err := loadCatalog(dir)
+	if err != nil {
+		return err
+	}
+	s := cata.Agents[alias]
+	if s.Paired || s.Expected == "" {
 		return errors.New("no pending pairing")
 	}
 	if s.Expires <= now.Unix() {
@@ -223,12 +220,17 @@ func finish(dir, proof string, now time.Time) error {
 	if subtle.ConstantTimeCompare([]byte(hash), []byte(s.Expected)) != 1 {
 		return errors.New("confirmation mismatch")
 	}
-	return writeJSON(filepath.Join(dir, "pair.json"), clientState{Recipient: s.Recipient, Paired: true})
+	cata.Agents[alias] = clientState{Recipient: s.Recipient, Paired: true}
+	return cata.save(dir)
 }
 
-func paired(dir string) (*age.HybridRecipient, error) {
-	s, err := state(dir)
-	if err != nil || !s.Paired {
+func paired(dir, alias string) (*age.HybridRecipient, error) {
+	cata, err := loadCatalog(dir)
+	if err != nil {
+		return nil, err
+	}
+	s := cata.Agents[alias]
+	if !s.Paired {
 		return nil, errors.New("pairing required")
 	}
 	r, err := age.ParseHybridRecipient(s.Recipient)

@@ -30,7 +30,7 @@ func TestTranscribedRoundTrip(t *testing.T) {
 	}
 	user, agent := t.TempDir(), t.TempDir()
 	now := time.Now()
-	req, err := start(user, string(recipient), fingerprint(r), now)
+	req, err := start(user, "default", string(recipient), fingerprint(r), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestTranscribedRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := finish(user, string(transcribe(proof)), now); err != nil {
+	if err := finish(user, "default", string(transcribe(proof)), now); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -85,7 +85,7 @@ func TestRelabeledCiphertexts(t *testing.T) {
 	if _, err := respond(t.TempDir(), id, []byte(pack(requestKind, raw)), now); err == nil {
 		t.Fatal("relabeled message yielded proof")
 	}
-	req, err := start(t.TempDir(), id.Recipient().String(), fingerprint(id.Recipient()), now)
+	req, err := start(t.TempDir(), "default", id.Recipient().String(), fingerprint(id.Recipient()), now)
 	if err != nil {
 		t.Fatal(err)
 	}

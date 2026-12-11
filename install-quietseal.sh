@@ -7,17 +7,18 @@ base="$HOME/.local/bin"
 dest="$base/quietseal"
 config_path=true
 action=install
-purge=false
+purge=ask
 
 die() { printf 'quietseal installer: %s\n' "$*" >&2; exit 1; }
-usage() { printf '%s\n' 'Usage: bash install-quietseal.sh [install|update] [--no-path]' '       quietseal-manager uninstall [--purge]'; }
+usage() { printf '%s\n' 'Usage: bash install-quietseal.sh [install|update] [--no-path]' '       quietseal-manager uninstall [--purge|--nopurge]'; }
 case "${1:-}" in
   install|update|uninstall) action=$1; shift ;;
   --help|-h) usage; exit 0 ;;
 esac
 case "${1:-}" in
-  --no-path) config_path=false; shift ;;
+  --no-path) [ "$action" != uninstall ] || die "--no-path requires install or update"; config_path=false; shift ;;
   --purge) [ "$action" = uninstall ] || die "--purge requires uninstall"; purge=true; shift ;;
+  --nopurge) [ "$action" = uninstall ] || die "--nopurge requires uninstall"; purge=false; shift ;;
 esac
 [ "$#" -eq 0 ] || die 'unknown option; see --help'
 case "$HOME" in /) die 'invalid HOME' ;; /*) ;; *) die 'HOME must be absolute' ;; esac
@@ -71,6 +72,17 @@ purge_user_state() {
 }
 
 if [ "$action" = uninstall ]; then
+  if [ "$purge" = ask ]; then
+    purge=false
+    if [ -t 0 ]; then
+      printf 'Remove all local user pairings and agent settings? [y/N] ' >&2
+      answer=
+      IFS= read -r answer || true
+      case "$answer" in y|Y|yes|Yes|YES) purge=true ;; esac
+    else
+      printf '%s\n' 'Non-interactive uninstall: keeping user settings (use --purge to remove).' >&2
+    fi
+  fi
   if "$purge" && [ ! -e "$marker" ] && [ ! -L "$marker" ]; then
     purge_user_state
     exit 0
@@ -102,7 +114,7 @@ fi
 self=${BASH_SOURCE[0]}
 [ -f "$self" ] && [ -r "$self" ] || die 'save the installer to a file before running it'
 
-for cmd in gh tar awk shasum mktemp; do
+for cmd in gh awk shasum mktemp; do
   command -v "$cmd" >/dev/null 2>&1 || die "missing dependency: $cmd"
 done
 
@@ -126,7 +138,7 @@ if ! tag=$(gh release view -R "$repo" --json tagName,isDraft,isPrerelease \
 fi
 case "$tag" in v[0-9]*) ;; *) die 'no stable release was found' ;; esac
 case "$tag" in *[!A-Za-z0-9._-]*) die 'invalid release tag' ;; esac
-asset="QuietSeal-$tag.tar.gz"
+
 
 [ ! -L "$dest" ] || die "installation directory is a symlink: $dest"
 if [ -e "$dest" ] && [ ! -d "$dest" ]; then die "installation path already exists: $dest"; fi
@@ -147,20 +159,37 @@ for f in quietseal agent.invite quietseal-manager; do
 done
 stage=$(mktemp -d "$dest/.install.XXXXXX")
 
-gh release download "$tag" -R "$repo" -p "$asset" -O "$stage/release.tar.gz" ||
-  die "failed to download $asset"
 binary="quietseal-$target"
-# Extract only named members to installer-controlled files, never archive paths.
-tar -xOzf "$stage/release.tar.gz" SHA256SUMS > "$stage/SHA256SUMS"
-tar -xOzf "$stage/release.tar.gz" "$binary" > "$stage/quietseal"
-expected=$(awk -v n="$binary" '$2 == n {a=$1; seen++} END {if (seen != 1) exit 1; print a}' "$stage/SHA256SUMS") ||
-  die "missing or duplicate SHA-256 for $binary"
-[[ "$expected" =~ ^[0-9a-fA-F]{64}$ ]] || die 'invalid SHA-256 manifest'
-actual=$(shasum -a 256 "$stage/quietseal" | awk '{print $1}')
-[ "$actual" = "$(printf '%s' "$expected" | tr '[:upper:]' '[:lower:]')" ] ||
-  die 'SHA-256 mismatch; existing installation kept'
-tar -xOzf "$stage/release.tar.gz" agent.invite > "$stage/agent.invite"
-cp -- "$self" "$stage/quietseal-manager"
+download_asset() {
+  gh release download "$tag" -R "$repo" -p "$1" -O "$2" || die "failed to download $1"
+}
+verify_asset() {
+  local name=$1 path=$2 expected actual
+  expected=$(awk -v n="$name" '$2 == n {a=$1; seen++} END {if (seen != 1) exit 1; print a}' "$stage/SHA256SUMS") ||
+    die "missing or duplicate SHA-256 for $name"
+  [[ "$expected" =~ ^[0-9a-fA-F]{64}$ ]] || die 'invalid SHA-256 manifest'
+  actual=$(shasum -a 256 "$path" | awk '{print $1}')
+  [ "$actual" = "$(printf '%s' "$expected" | tr '[:upper:]' '[:lower:]')" ] ||
+    die 'SHA-256 mismatch; existing installation kept'
+}
+case "$tag" in
+  v0.1.0|v0.1.1)
+    download_asset "QuietSeal-$tag.tar.gz" "$stage/release.tar.gz"
+    tar -xOzf "$stage/release.tar.gz" SHA256SUMS > "$stage/SHA256SUMS"
+    tar -xOzf "$stage/release.tar.gz" "$binary" > "$stage/quietseal"
+    tar -xOzf "$stage/release.tar.gz" agent.invite > "$stage/agent.invite"
+    cp -- "$self" "$stage/quietseal-manager"
+    ;;
+  *)
+    download_asset SHA256SUMS "$stage/SHA256SUMS"
+    download_asset "$binary" "$stage/quietseal"
+    download_asset agent.invite "$stage/agent.invite"
+    download_asset install-quietseal.sh "$stage/quietseal-manager"
+    verify_asset agent.invite "$stage/agent.invite"
+    verify_asset install-quietseal.sh "$stage/quietseal-manager"
+    ;;
+esac
+verify_asset "$binary" "$stage/quietseal"
 chmod 700 "$stage/quietseal" "$stage/quietseal-manager"
 "$stage/quietseal" --help >/dev/null || die 'downloaded executable failed its smoke check'
 "$stage/quietseal" token show --in "$stage/agent.invite" >/dev/null 2>"$stage/invite-check" ||
