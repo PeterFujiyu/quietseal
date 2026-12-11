@@ -2,7 +2,27 @@
 
 把私密内容投给云端 agent。每个平台只有一个可执行文件，`user` 和 `agent` 是它的两个子命令。用户端保存已核对的公钥，agent 私钥只在云端生成、保存和使用。CLI 使用英文 ASCII；文件和 stdin 逐字节传递，支持中文、换行、NUL 与其他二进制数据。
 
-## 选择可执行文件
+## 一键安装、更新、卸载
+
+已经登录 GitHub CLI 且可访问本私库时：
+
+```sh
+gh release download -R PeterFujiyu/quietseal -p install-quietseal.sh && bash install-quietseal.sh
+```
+
+安装器自动拉取最新正式 Release、选择架构并核对 SHA-256。它将程序、公开邀请和管理器放在 `~/.local/bin/quietseal/`；开启新终端后可用 `quietseal`。若 `~/.local/bin` 已在 PATH 上，那里还会提供 `qs` 快捷方式；同名 `quietseal` 已是安装目录，无法在同级再放同名软链接。管理器也有独立软链接。现有同名快捷方式会保留。
+
+```sh
+quietseal-manager update
+quietseal-manager uninstall
+quietseal-manager uninstall --purge
+```
+
+普通卸载移除所装文件、软链接与安装器写入的 PATH 段，保留本地用户配对；加 `--purge` 一并删除本机用户配对与待验证挑战，下次需要重新配对。agent 私钥、用户另存的密文或解密结果不会被删除。若用 `QUIETSEAL_HOME` 自定义过状态位置，运行彻底卸载时用同一个变量。`--no-path` 可只安装文件，不修改 shell 启动文件，也不建快捷方式。
+
+安装后首次配对时，请将以下配对示例里的 `./quietseal` 换成 `quietseal`，将 `--invite agent.invite` 换成 `--invite "$HOME/.local/bin/quietseal/agent.invite"`。
+
+## 选择可执行文件（手动安装）
 
 下载适合平台的文件。Apple 芯片选 `quietseal-darwin-arm64`，Intel Mac 选 `quietseal-darwin-amd64`，x86-64 Linux 云电脑选 `quietseal-linux-amd64`。完整构建包可在 `dist` 中运行 `shasum -a 256 -c SHA256SUMS`。对照可信发布渠道给出的 SHA-256 后，把对应文件命名为 `quietseal` 并赋予执行权限。以下示例用 `./quietseal` 调用。整个构建和测试在云端完成。
 
